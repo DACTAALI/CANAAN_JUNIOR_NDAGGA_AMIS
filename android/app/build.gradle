@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+def requiredUrl = { String key ->
+    def value = System.getenv(key) ?: project.findProperty(key)
+    if (!value || !(value ==~ /https:\/\/[a-zA-Z0-9.-]+/)) throw new GradleException("Set ${key} to your verified HTTPS origin (no trailing slash)")
+    if (value.toLowerCase().contains('cis-amis')) throw new GradleException('Use a separate Canaan deployment')
+    return value
+}
+def portal = requiredUrl('CANAAN_PORTAL_URL')
+def backend = requiredUrl('CANAAN_BACKEND_URL')
+def updates = requiredUrl('CANAAN_UPDATE_URL')
+android {
+    buildFeatures { buildConfig true }
+
+    signingConfigs {
+        release {
+            if (System.getenv("CANAAN_KEYSTORE_PATH")) {
+                storeFile file(System.getenv("CANAAN_KEYSTORE_PATH"))
+                storePassword System.getenv("CANAAN_STORE_PASSWORD")
+                keyAlias System.getenv("CANAAN_KEY_ALIAS")
+                keyPassword System.getenv("CANAAN_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+        }
+    }
+
+    namespace 'com.canaan.primary.ndagga.amis'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.canaan.primary.ndagga.amis"
+        buildConfigField 'String', 'PORTAL_URL', '"' + portal + '"'
+        buildConfigField 'String', 'BACKEND_URL', '"' + backend + '"'
+        buildConfigField 'String', 'UPDATE_URL', '"' + updates + '"'
+        minSdk 23
+        targetSdk 34
+        versionCode = (System.getenv("CANAAN_VERSION_CODE") ?: "1").toInteger()
+        versionName = (System.getenv("CANAAN_VERSION_NAME") ?: "1.0")
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
