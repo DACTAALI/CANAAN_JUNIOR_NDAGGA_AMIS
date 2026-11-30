@@ -35,7 +35,7 @@ def favicon():
 app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 DATA_DIR = Path(os.environ.get('DATA_DIR', '/var/data' if Path('/var/data').is_dir() else './DATA'))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = Path(os.environ.get('DATABASE_PATH') or str(DATA_DIR / 'canaan_primary_ndagga.db'))
+DB_PATH = Path(os.environ.get('DATABASE_PATH') or str(DATA_DIR / 'city_icon_school.db'))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 CLASSES = ['BABY ANGEL','BABY BRIGHT','MIDDLE SHARP','MIDDLE VICTORIOUS','TOP ROYAL','TOP BRILLIANT','P.1 SUPREME','P.1 GENIUS','P.2 ACHIEVERS','P.2 CHAMPION','P.3 CREAM','P.3 SUPER'] + [f'P.{i}' for i in range(4,8)]
 SUBJECTS = {'NURSERY':['ENGLISH','NUMBERS','READING','GENERAL KNOWLEDGE'], 'LOWER PRIMARY':['MATHEMATICS','ENGLISH','SCIENCE','SST','R.E.','READING'], 'UPPER PRIMARY':['MATHEMATICS','ENGLISH','SCIENCE','SOCIAL STUDIES']}
@@ -133,23 +133,25 @@ def find_login_user(conn, username):
 
 
 def password_cipher():
-    key=os.environ.get('PASSWORD_ENCRYPTION_KEY','').strip()
+    # Optional reversible password storage must not break hashed authentication.
+    key = os.environ.get('PASSWORD_ENCRYPTION_KEY', '').strip()
     if not key:
         return None
     try:
         return Fernet(key.encode())
     except (ValueError, TypeError):
-        raise RuntimeError('PASSWORD_ENCRYPTION_KEY must be a valid Fernet key. Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\"')
+        return None
 
 def encrypt_password(password):
-    cipher=password_cipher()
-    if cipher is None:
-        raise RuntimeError('Set PASSWORD_ENCRYPTION_KEY in the Render environment to enable password viewing.')
-    return cipher.encrypt(password.encode()).decode()
+    cipher = password_cipher()
+    # Never fall back to storing a plaintext password.
+    return cipher.encrypt(password.encode()).decode() if cipher is not None else ''
 
 def decrypt_password(token):
-    cipher=password_cipher()
-    if not cipher or not token:
+    if not token:
+        return ''
+    cipher = password_cipher()
+    if cipher is None:
         return ''
     try:
         return cipher.decrypt(token.encode()).decode()
@@ -613,6 +615,12 @@ def enforce_user_access():
         if requested_subject and requested_subject != subject:
             abort(403, description='Only your assigned subject can be edited.')
 
+@app.after_request
+def prevent_user_accounts_cache(response):
+    if request.endpoint in ('user_accounts', 'import_user_accounts'):
+        response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
 @app.route('/users', methods=['GET', 'POST'])
 @login_required
 @admin_required
@@ -662,6 +670,9 @@ def user_accounts():
                 elif action == 'reset':
                     new_password = request.form.get('new_password', '').strip()
                     if not new_password:
+                        if password_cipher() is None:
+                            flash('Enter a new password of at least 12 characters. Automatic password generation requires a valid password encryption key.')
+                            return redirect(url_for('user_accounts'))
                         new_password = secrets.token_urlsafe(15)
                     if len(new_password) < 12:
                         flash('New password must contain at least 12 characters.')
@@ -670,13 +681,15 @@ def user_accounts():
                             encrypted = encrypt_password(new_password)
                             conn.execute('UPDATE users SET password_hash=?, password_encrypted=? WHERE id=?',
                                          (hash_password(new_password), encrypted, target))
-                            flash('Password reset successfully. New password for ' + existing['username'] + ': ' + new_password)
+                            flash('Password reset successfully for ' + existing['username'] + ('. Use the password you entered.' if not encrypted else '. The new password is available in the saved password field.'))
                         except RuntimeError as exc:
                             flash(str(exc))
                 else:
                     conn.execute('UPDATE users SET active=? WHERE id=?', (1 if action == 'enable' else 0, target))
                     flash('Account status updated.')
         return redirect(url_for('user_accounts'))
+    if password_cipher() is None:
+        flash('Password viewing is unavailable: PASSWORD_ENCRYPTION_KEY is missing or invalid. Account creation and sign-in still work using secure password hashes. Configure a valid Fernet key to enable password viewing.')
     import_view = request.args.get('imported') == '1'
     # Immediately after an import, list newest accounts first so the imported
     # records are visible at the top of Existing users, even with many accounts.
